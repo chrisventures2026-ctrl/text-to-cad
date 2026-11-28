@@ -3,7 +3,7 @@
 A stuffed fabric tube bent into a horseshoe the baby lies inside: thickest at the back
 (26 in around, ~8 in tall), about 21 in around along the sides, tapering to ~5.5 in ends.
 Its cross-section is a rounded triangle, wide and flat on the bottom. A velcro lining
-(2-3 in wide, 1 mm thick) runs under the outer bottom, and a velcro strap ties the two ends.
+(2-3 in wide, 1 mm thick) runs under the outer bottom.
 
 Units are millimetres (1 in = 25.4 mm). The tube is the sewn cover's outside shape.
 """
@@ -23,8 +23,6 @@ END_DIAMETER = model.param("end_diameter", 139.7, min=60, max=250, unit="mm")  #
 ASPECT = model.param("aspect", 0.95, min=0.6, max=1.3)  # section height / width
 VELCRO_WIDTH = model.param("velcro_width", 63.5, min=50.8, max=76.2, unit="mm")  # 2-3 in
 VELCRO_THICKNESS = model.param("velcro_thickness", 1.0, min=0.5, max=3, unit="mm")
-STRAP_WIDTH = model.param("strap_width", 50.8, min=20, max=80, unit="mm")  # 2 in
-STRAP_THICKNESS = model.param("strap_thickness", 3.0, min=1, max=6, unit="mm")
 
 STATIONS = 12
 
@@ -102,14 +100,6 @@ def velcro_body():
     return bd.Pos(0, 0, -VELCRO_THICKNESS / 2) * bd.sweep(profile, path=path)
 
 
-def strap_body():
-    """The strap that ties the two ends, passing through both at mid-height."""
-    pa, pb = frame(0.0)[0], frame(1.0)[0]
-    span = (pa - pb).length + END_DIAMETER * 0.5
-    height = section_scale(circumference_at(0.0)) * ASPECT * 0.5
-    return bd.Pos((pa + pb) / 2 + bd.Vector(0, 0, height)) * bd.Box(span, STRAP_THICKNESS, STRAP_WIDTH)
-
-
 @model
 def baby_rocker():
     cushion = cushion_body()
@@ -118,10 +108,7 @@ def baby_rocker():
     velcro = velcro_body()
     velcro.label = "velcro_lining"
     velcro.color = "#3b6fd8"
-    strap = strap_body()
-    strap.label = "strap"
-    strap.color = "#d64545"
-    return bd.Compound(label="baby_rocker", children=[cushion, velcro, strap])
+    return bd.Compound(label="baby_rocker", children=[cushion, velcro])
 
 
 if __name__ == "__main__":
