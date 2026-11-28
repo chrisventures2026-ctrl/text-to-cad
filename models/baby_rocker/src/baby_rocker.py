@@ -22,18 +22,20 @@ from cad import model
 IN = 25.4
 
 # The tube
-BACK_CIRCUMFERENCE = model.param("back_circumference", 660.4, min=300, max=900, unit="mm")  # 26 in
-WAIST_CIRCUMFERENCE = model.param("waist_circumference", 520.7, min=250, max=900, unit="mm")  # 20.5 in
-END_CIRCUMFERENCE = model.param("end_circumference", 533.4, min=200, max=900, unit="mm")  # 21 in
-WAIST_AT = model.param("waist_at", 0.18, min=0.08, max=0.42)  # where the waist is, end (0) to back centre (0.5)
-ASPECT = model.param("aspect", 1.03, min=0.6, max=1.3)  # section height / width
+BACK_CIRCUMFERENCE = model.param("back_circumference", 609.6, min=300, max=900, unit="mm")  # 24 in
+WAIST_CIRCUMFERENCE = model.param("waist_circumference", 584.2, min=250, max=900, unit="mm")  # 23 in
+END_CIRCUMFERENCE = model.param("end_circumference", 660.4, min=200, max=900, unit="mm")  # 26 in: the big front lobes
+WAIST_AT = model.param("waist_at", 0.25, min=0.08, max=0.42)  # where the waist is, end (0) to back centre (0.5)
+ASPECT = model.param("aspect", 1.12, min=0.6, max=1.4)  # section height / width: the lobes stand taller than wide
 INNER_BULGE = model.param("inner_bulge", 0.35, min=0, max=0.8)  # how much fuller the side facing the baby is
+BACK_INNER = model.param("back_inner", -0.45, min=-0.8, max=0.8)  # the same at the back centre: squeezed where it bends
+SQUEEZE_FROM = model.param("squeeze_from", 0.12, min=0.0, max=0.4)  # where the squeeze starts, end (0) to back centre (0.5)
 VELCRO_THICKNESS = model.param("velcro_thickness", 1.0, min=0.5, max=3, unit="mm")
 
 # Folded (the video): the arms pressed together, an opening behind the back bend
 FOLDED_LENGTH = model.param("folded_length", 380.0, min=200, max=600, unit="mm")  # centreline, ends to back
-PRESS = model.param("press", 6.0, min=0, max=30, unit="mm")  # how far the arms press into each other
-OPENING_WIDTH = model.param("opening_width", 101.6, min=0, max=200, unit="mm")  # 4 in, the teardrop's widest
+PRESS = model.param("press", 25.0, min=0, max=30, unit="mm")  # how far the arms press into each other
+ARMS_TOUCH = model.param("arms_touch", 0.35, min=0.2, max=0.8)  # how far back from the front the arms stay pressed together
 
 # Open (the sketch): a horseshoe
 HALF_WIDTH = model.param("half_width", 308.5, min=150, max=500, unit="mm")  # centreline, side to side: 30 in overall
@@ -48,6 +50,16 @@ HALF_STATIONS = 16  # one half, end to back centre; the other half is its mirror
 # bottom hold it flat there.
 BOTTOM = [(-0.36 + 0.06 * i, 0.0) for i in range(13)]
 SIDE = [(0.45, 0.04), (0.50, 0.22), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
+
+
+def bulge_at(s, squeeze=True):
+    """The inner side's fullness at s: full along the arms and, folded, squeezed round the back's
+    tight bend (the open U's wide bend needs no squeeze)."""
+    s = min(s, 1 - s)
+    if not squeeze or s <= SQUEEZE_FROM:
+        return INNER_BULGE
+    t = (s - SQUEEZE_FROM) / (0.5 - SQUEEZE_FROM)
+    return INNER_BULGE + (BACK_INNER - INNER_BULGE) * (1 - math.cos(math.pi * t)) / 2
 
 
 def unit_section(aspect, bulge=0.0):
@@ -81,7 +93,7 @@ def circumference_at(s):
 
 def inner_reach(s):
     """How far the section at s reaches from the centreline towards the other arm."""
-    return section_scale(circumference_at(s)) * 0.5 * (1 + INNER_BULGE)
+    return section_scale(circumference_at(s)) * 0.5 * (1 + bulge_at(s))
 
 
 def open_path():
@@ -91,13 +103,12 @@ def open_path():
 
 
 def folded_path():
-    """Half the folded centreline: the arm runs back from its end, pressed against the other one,
-    curving gently out to open the teardrop, then round the back. Few points: a fat tube creases
-    where its centreline turns sharply."""
+    """Half the folded centreline: the arm runs straight back from its end, pressed against the
+    other one, then rounds the back. The slot between the arms opens where the inner side thins
+    towards the back. Few points: a fat tube creases where its centreline turns sharply."""
     x_arm = inner_reach(0) - PRESS
-    x_open = inner_reach(0.38) + OPENING_WIDTH / 2
     length = FOLDED_LENGTH
-    return bd.Spline((x_arm, 0), (x_open, 0.50 * length), (0, length), tangents=[(0, 1), (-1, 0)])
+    return bd.Spline((x_arm, 0), (x_arm, ARMS_TOUCH * length), (0, length), tangents=[(0, 1), (-1, 0)])
 
 
 def frame(path, s):
@@ -109,10 +120,10 @@ def frame(path, s):
     return point, tangent, inward
 
 
-def section(path, s, scale=1.0, push=0.0):
+def section(path, s, scale=1.0, push=0.0, squeeze=True):
     """The cross-section at s; for a rounded end, shrunk about its centre and pushed past the end."""
     point, tangent, inward = frame(path, s)
-    face = bd.make_face(unit_section(ASPECT, INNER_BULGE).scale(section_scale(circumference_at(s))))
+    face = bd.make_face(unit_section(ASPECT, bulge_at(s, squeeze)).scale(section_scale(circumference_at(s))))
     centre = face.center()
     face = bd.Pos(centre) * bd.scale(bd.Pos(-centre) * face, scale) if scale != 1.0 else face
     plane = bd.Plane(origin=point + tangent * push, x_dir=inward, z_dir=tangent)
@@ -123,13 +134,13 @@ def section(path, s, scale=1.0, push=0.0):
 NOSE = [math.radians(a) for a in (35, 60, 78, 88)]
 
 
-def cushion_body(path):
+def cushion_body(path, squeeze=True):
     """One half of the tube, from its rounded end to the back centre, sitting on the floor."""
     end_radius = section_scale(circumference_at(0)) / 2
-    start_cap = [section(path, 0, math.cos(a), -end_radius * math.sin(a)) for a in reversed(NOSE)]
+    start_cap = [section(path, 0, math.cos(a), -end_radius * math.sin(a), squeeze) for a in reversed(NOSE)]
     # One half, from its rounded end to the back centre (s = 0.5, whose section lies in the YZ plane),
     # mirrored across that plane: the two halves are exact mirror images, joined at the back centre.
-    stations = [section(path, 0.5 * i / HALF_STATIONS) for i in range(HALF_STATIONS + 1)]
+    stations = [section(path, 0.5 * i / HALF_STATIONS, squeeze=squeeze) for i in range(HALF_STATIONS + 1)]
     half = bd.loft(start_cap + stations)
     floor = bd.Pos(0, 0, -half.bounding_box().min.Z)  # the spline sections dip a little: sit it on the floor
     return floor * half
@@ -147,8 +158,8 @@ def velcro_body(half):
     return strip + strip.mirror(bd.Plane.YZ)
 
 
-def rocker(path, label):
-    half = cushion_body(path)
+def rocker(path, label, squeeze=True):
+    half = cushion_body(path, squeeze)
     cushion = half + half.mirror(bd.Plane.YZ)
     cushion.label = "cushion"
     cushion.color = "#f2f2f2"
@@ -165,7 +176,7 @@ def baby_rocker():
 
 @model
 def baby_rocker_open():
-    return rocker(open_path(), "baby_rocker_open")
+    return rocker(open_path(), "baby_rocker_open", squeeze=False)
 
 
 if __name__ == "__main__":
