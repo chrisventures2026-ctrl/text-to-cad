@@ -2,8 +2,8 @@
 
 A stuffed fabric tube bent into a horseshoe the baby lies inside: thickest at the back
 (26 in around, ~8 in tall), about 21 in around along the sides, tapering to ~5.5 in ends.
-Its cross-section is a rounded triangle, wide and flat on the bottom. A velcro lining
-(2-3 in wide, 1 mm thick) runs under the outer bottom.
+Its cross-section is a rounded triangle on a flat bottom panel. Velcro (1 mm thick)
+covers the whole underside.
 
 Units are millimetres (1 in = 25.4 mm). The tube is the sewn cover's outside shape.
 """
@@ -20,21 +20,23 @@ HALF_DEPTH = model.param("half_depth", 248.0, min=150, max=500, unit="mm")  # ce
 SWEEP = model.param("sweep", 250.0, min=180, max=300, unit="deg")  # how far round the tube goes
 BACK_CIRCUMFERENCE = model.param("back_circumference", 660.4, min=300, max=900, unit="mm")  # 26 in
 END_DIAMETER = model.param("end_diameter", 139.7, min=60, max=250, unit="mm")  # 5.5 in
-ASPECT = model.param("aspect", 0.95, min=0.6, max=1.3)  # section height / width
-VELCRO_WIDTH = model.param("velcro_width", 63.5, min=50.8, max=76.2, unit="mm")  # 2-3 in
+ASPECT = model.param("aspect", 1.03, min=0.6, max=1.3)  # section height / width
 VELCRO_THICKNESS = model.param("velcro_thickness", 1.0, min=0.5, max=3, unit="mm")
 
 STATIONS = 12
 
-# The cross-section, a rounded triangle: wide and flat on the bottom, narrowing to the top.
-# Half-profile in (u across, v up), width 1 at the widest; mirrored for the other side.
-HALF_PROFILE = [(0.0, 0.0), (0.40, 0.03), (0.50, 0.22), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
+# The cross-section, a rounded triangle: a flat bottom panel (where the velcro goes), then a curve
+# up the sides and over a narrower top. Points in (u across, v up), width 1 at the widest.
+# One smooth closed curve (a loft needs one edge per section); the closely spaced points on the
+# bottom hold it flat there.
+BOTTOM = [(-0.36 + 0.06 * i, 0.0) for i in range(13)]
+SIDE = [(0.45, 0.04), (0.50, 0.22), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
 
 
 def unit_section(aspect):
-    right = [(u, v * aspect) for u, v in HALF_PROFILE]
-    left = [(-u, v) for u, v in reversed(right[1:-1])]
-    return bd.Spline(*(right + left), periodic=True)
+    right = [(u, v * aspect) for u, v in SIDE]
+    left = [(-u, v) for u, v in reversed(right[:-1])]
+    return bd.Spline(*(BOTTOM + right + left), periodic=True)
 
 
 UNIT_PERIMETER = None
@@ -92,12 +94,14 @@ def cushion_body():
     return bd.Pos(0, 0, -tube.bounding_box().min.Z) * tube  # the spline sections dip a little: sit it on the floor
 
 
-def velcro_body():
-    """A strip under the tube's bottom, along its outer side, from end to end."""
-    path = bd.Spline(*[frame(0.03 + 0.94 * i / 24)[0] for i in range(25)])
-    point, tangent, inward = frame(0.03)
-    profile = bd.Plane(origin=path @ 0, x_dir=inward, z_dir=path % 0) * bd.Rectangle(VELCRO_WIDTH, VELCRO_THICKNESS)
-    return bd.Pos(0, 0, -VELCRO_THICKNESS / 2) * bd.sweep(profile, path=path)
+# The velcro covers the flat bottom panel: the tube's outline just above the floor.
+FLAT_BOTTOM = 1.0
+
+
+def velcro_body(cushion):
+    """Velcro over the whole underside, edge to edge and end to end, 1 mm thick."""
+    footprint = bd.section(cushion, bd.Plane.XY.offset(FLAT_BOTTOM)).faces()
+    return bd.extrude(bd.Pos(0, 0, -FLAT_BOTTOM) * footprint, amount=-VELCRO_THICKNESS)
 
 
 @model
@@ -105,7 +109,7 @@ def baby_rocker():
     cushion = cushion_body()
     cushion.label = "cushion"
     cushion.color = "#f2f2f2"
-    velcro = velcro_body()
+    velcro = velcro_body(cushion)
     velcro.label = "velcro_lining"
     velcro.color = "#3b6fd8"
     return bd.Compound(label="baby_rocker", children=[cushion, velcro])
