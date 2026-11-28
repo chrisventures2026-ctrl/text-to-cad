@@ -2,7 +2,8 @@
 
 A stuffed fabric tube bent into a horseshoe the baby lies inside: thickest at the back
 (26 in around, ~8 in tall), about 21 in around along the sides, tapering to ~5.5 in ends.
-Its cross-section is a rounded triangle on a flat bottom panel. Velcro (1 mm thick)
+Its cross-section is a rounded triangle on a flat bottom panel, fuller on the side facing
+the baby. The two halves are mirror images, joined at the back centre. Velcro (1 mm thick)
 covers the whole underside.
 
 Units are millimetres (1 in = 25.4 mm). The tube is the sewn cover's outside shape.
@@ -15,15 +16,16 @@ from cad import model
 
 IN = 25.4
 
-HALF_WIDTH = model.param("half_width", 305.0, min=150, max=500, unit="mm")  # centreline, side to side: 30 in overall
+HALF_WIDTH = model.param("half_width", 308.5, min=150, max=500, unit="mm")  # centreline, side to side: 30 in overall
 HALF_DEPTH = model.param("half_depth", 248.0, min=150, max=500, unit="mm")  # centreline, front to back: 22 in overall
 SWEEP = model.param("sweep", 250.0, min=180, max=300, unit="deg")  # how far round the tube goes
 BACK_CIRCUMFERENCE = model.param("back_circumference", 660.4, min=300, max=900, unit="mm")  # 26 in
 END_DIAMETER = model.param("end_diameter", 139.7, min=60, max=250, unit="mm")  # 5.5 in
 ASPECT = model.param("aspect", 1.03, min=0.6, max=1.3)  # section height / width
+INNER_BULGE = model.param("inner_bulge", 0.35, min=0, max=0.8)  # how much fuller the side facing the baby is
 VELCRO_THICKNESS = model.param("velcro_thickness", 1.0, min=0.5, max=3, unit="mm")
 
-STATIONS = 12
+HALF_STATIONS = 16  # one half, end to back centre; the other half is its mirror image
 
 # The cross-section, a rounded triangle: a flat bottom panel (where the velcro goes), then a curve
 # up the sides and over a narrower top. Points in (u across, v up), width 1 at the widest.
@@ -33,10 +35,12 @@ BOTTOM = [(-0.36 + 0.06 * i, 0.0) for i in range(13)]
 SIDE = [(0.45, 0.04), (0.50, 0.22), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
 
 
-def unit_section(aspect):
+def unit_section(aspect, bulge=0.0):
+    """+u faces into the U, towards the baby: that side is widened by `bulge`."""
     right = [(u, v * aspect) for u, v in SIDE]
     left = [(-u, v) for u, v in reversed(right[:-1])]
-    return bd.Spline(*(BOTTOM + right + left), periodic=True)
+    points = [(u * (1 + bulge) if u > 0 else u, v) for u, v in BOTTOM + right + left]
+    return bd.Spline(*points, periodic=True)
 
 
 UNIT_PERIMETER = None
@@ -74,7 +78,7 @@ def frame(s):
 def section(s, scale=1.0, push=0.0):
     """The cross-section at s; for a rounded end, shrunk about its centre and pushed past the end."""
     point, tangent, inward = frame(s)
-    face = bd.make_face(unit_section(ASPECT).scale(section_scale(circumference_at(s))))
+    face = bd.make_face(unit_section(ASPECT, INNER_BULGE).scale(section_scale(circumference_at(s))))
     centre = face.center()
     face = bd.Pos(centre) * bd.scale(bd.Pos(-centre) * face, scale) if scale != 1.0 else face
     plane = bd.Plane(origin=point + tangent * push, x_dir=inward, z_dir=tangent)
@@ -88,9 +92,11 @@ NOSE = [math.radians(a) for a in (35, 60, 78, 88)]
 def cushion_body():
     end_radius = section_scale(circumference_at(0)) / 2
     start_cap = [section(0, math.cos(a), -end_radius * math.sin(a)) for a in reversed(NOSE)]
-    stations = [section(i / STATIONS) for i in range(STATIONS + 1)]
-    end_cap = [section(1, math.cos(a), end_radius * math.sin(a)) for a in NOSE]
-    tube = bd.loft(start_cap + stations + end_cap)
+    # One half, from its rounded end to the back centre (s = 0.5, whose section lies in the YZ plane),
+    # mirrored across that plane: the two halves are exact mirror images, folded at the back centre.
+    stations = [section(0.5 * i / HALF_STATIONS) for i in range(HALF_STATIONS + 1)]
+    half = bd.loft(start_cap + stations)
+    tube = half + half.mirror(bd.Plane.YZ)
     return bd.Pos(0, 0, -tube.bounding_box().min.Z) * tube  # the spline sections dip a little: sit it on the floor
 
 
