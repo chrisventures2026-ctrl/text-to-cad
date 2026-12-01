@@ -44,12 +44,13 @@ SWEEP = model.param("sweep", 250.0, min=180, max=300, unit="deg")  # how far rou
 
 HALF_STATIONS = 16  # one half, end to back centre; the other half is its mirror image
 
-# The cross-section, a rounded triangle: a flat bottom panel (where the velcro goes), then a curve
-# up the sides and over a narrower top. Points in (u across, v up), width 1 at the widest.
-# One smooth closed curve (a loft needs one edge per section); the closely spaced points on the
-# bottom hold it flat there.
-BOTTOM = [(-0.36 + 0.06 * i, 0.0) for i in range(13)]
-SIDE = [(0.45, 0.04), (0.50, 0.22), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
+# The cross-section, a rounded triangle: a bottom panel (where the velcro goes), flat or curved
+# up into a rounded belly by BOTTOM_ROUND, then up the sides and over a narrower top. Points in
+# (u across, v up), width 1 at the widest. One smooth closed curve (a loft needs one edge per
+# section); the closely spaced points on the bottom hold its shape there.
+BOTTOM_ROUND = model.param("bottom_round", 0.7, min=0, max=1)  # 0: a flat bottom panel; 1: as round as the top
+BOTTOM = [(-0.40 + 0.05 * i, BOTTOM_ROUND * 0.16 * ((-0.40 + 0.05 * i) / 0.45) ** 2) for i in range(17)]
+SIDE = [(0.46, 0.03 + 0.15 * BOTTOM_ROUND), (0.50, 0.22 + 0.06 * BOTTOM_ROUND), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
 
 
 def bulge_at(s, squeeze=True):
@@ -120,50 +121,76 @@ def frame(path, s):
     return point, tangent, inward
 
 
-def section(path, s, scale=1.0, push=0.0, squeeze=True):
-    """The cross-section at s; for a rounded end, shrunk about its centre and pushed past the end."""
+def section_frame(path, s, scale=1.0, push=0.0, squeeze=True):
+    """The section's plane and its 2D outline at s: for a rounded end, shrunk about its centre and
+    pushed past the end."""
     point, tangent, inward = frame(path, s)
-    face = bd.make_face(unit_section(ASPECT, bulge_at(s, squeeze)).scale(section_scale(circumference_at(s))))
+    outline = unit_section(ASPECT, bulge_at(s, squeeze)).scale(section_scale(circumference_at(s)))
+    face = bd.make_face(outline)
     centre = face.center()
-    face = bd.Pos(centre) * bd.scale(bd.Pos(-centre) * face, scale) if scale != 1.0 else face
+    if scale != 1.0:
+        face = bd.Pos(centre) * bd.scale(bd.Pos(-centre) * face, scale)
     plane = bd.Plane(origin=point + tangent * push, x_dir=inward, z_dir=tangent)
+    return plane, face, centre
+
+
+def section(path, s, scale=1.0, push=0.0, squeeze=True):
+    plane, face, _ = section_frame(path, s, scale, push, squeeze)
     return plane * face
+
+
+def velcro_section(path, s, scale=1.0, push=0.0, squeeze=True):
+    """A thin outline hugging the section's bottom panel from below, VELCRO_THICKNESS deep: the
+    panel's own points, lowered just clear of the cover and again by the thickness."""
+    plane, _, centre = section_frame(path, s, scale, push, squeeze)
+    width, bulge = section_scale(circumference_at(s)), bulge_at(s, squeeze)
+    panel = []
+    for u, v in BOTTOM:
+        local = bd.Vector((u * (1 + bulge) if u > 0 else u) * width, v * width)
+        panel.append(centre + (local - centre) * scale)
+    upper = [bd.Vector(q.X, q.Y - 0.3) for q in panel]
+    lower = [bd.Vector(q.X, q.Y - 0.3 - VELCRO_THICKNESS) for q in panel]
+    under, over = bd.Spline(*lower), bd.Spline(*reversed(upper))
+    outline = bd.Wire([under, bd.Line(lower[-1], upper[-1]), over, bd.Line(upper[0], lower[0])])
+    return plane * bd.make_face(outline)
 
 
 # A rounded end: sections shrinking along a quarter circle past each end of the tube.
 NOSE = [math.radians(a) for a in (35, 60, 78, 88)]
 
 
-def cushion_body(path, squeeze=True):
-    """One half of the tube, from its rounded end to the back centre, sitting on the floor."""
+def stations(path):
+    """(s, scale, push) of one half's sections: the rounded end, then end to back centre (s = 0.5,
+    whose section lies in the YZ plane, so the mirrored halves meet there)."""
     end_radius = section_scale(circumference_at(0)) / 2
-    start_cap = [section(path, 0, math.cos(a), -end_radius * math.sin(a), squeeze) for a in reversed(NOSE)]
-    # One half, from its rounded end to the back centre (s = 0.5, whose section lies in the YZ plane),
-    # mirrored across that plane: the two halves are exact mirror images, joined at the back centre.
-    stations = [section(path, 0.5 * i / HALF_STATIONS, squeeze=squeeze) for i in range(HALF_STATIONS + 1)]
-    half = bd.loft(start_cap + stations)
-    floor = bd.Pos(0, 0, -half.bounding_box().min.Z)  # the spline sections dip a little: sit it on the floor
-    return floor * half
+    cap = [(0, math.cos(a), -end_radius * math.sin(a)) for a in reversed(NOSE)]
+    return cap + [(0.5 * i / HALF_STATIONS, 1.0, 0.0) for i in range(HALF_STATIONS + 1)]
 
 
-# The velcro covers the flat bottom panel: the tube's outline just above the floor.
-FLAT_BOTTOM = 1.0
+def cushion_body(path, squeeze=True):
+    """One half of the tube, from its rounded end to the back centre, and the shift that sits it
+    on the floor (the spline sections dip a little)."""
+    half = bd.loft([section(path, s, k, d, squeeze) for s, k, d in stations(path)])
+    floor = bd.Pos(0, 0, -half.bounding_box().min.Z)
+    return floor * half, floor
 
 
-def velcro_body(half):
-    """Velcro over the whole underside, edge to edge and end to end, 1 mm thick. Traced on one
-    half and mirrored: folded, the arms press into each other and one outline would cross itself."""
-    footprint = bd.section(half, bd.Plane.XY.offset(FLAT_BOTTOM)).faces()
-    strip = bd.extrude(bd.Pos(0, 0, -FLAT_BOTTOM) * footprint, amount=VELCRO_THICKNESS, dir=(0, 0, -1))
+def velcro_body(path, floor, squeeze=True):
+    """Velcro over the bottom panel, from where each rounded end begins to the back centre,
+    VELCRO_THICKNESS thick, following a flat or a rounded bottom: a loft of thin outlines under
+    each section's panel (the shrinking nose sections lift off the floor, so it stops there).
+    Made on one half and mirrored."""
+    body = [(s, k, d) for s, k, d in stations(path) if k == 1.0]
+    strip = floor * bd.loft([velcro_section(path, s, k, d, squeeze) for s, k, d in body], ruled=True)
     return strip + strip.mirror(bd.Plane.YZ)
 
 
 def rocker(path, label, squeeze=True):
-    half = cushion_body(path, squeeze)
+    half, floor = cushion_body(path, squeeze)
     cushion = half + half.mirror(bd.Plane.YZ)
     cushion.label = "cushion"
     cushion.color = "#f2f2f2"
-    velcro = velcro_body(half)
+    velcro = velcro_body(path, floor, squeeze)
     velcro.label = "velcro_lining"
     velcro.color = "#3b6fd8"
     return bd.Compound(label=label, children=[cushion, velcro])
