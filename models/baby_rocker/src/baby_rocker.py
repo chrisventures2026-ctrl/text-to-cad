@@ -22,9 +22,9 @@ from cad import model
 IN = 25.4
 
 # The tube
-BACK_CIRCUMFERENCE = model.param("back_circumference", 609.6, min=300, max=900, unit="mm")  # 24 in
+BACK_CIRCUMFERENCE = model.param("back_circumference", 660.4, min=300, max=900, unit="mm")  # 26 in: as full as the front
 WAIST_CIRCUMFERENCE = model.param("waist_circumference", 584.2, min=250, max=900, unit="mm")  # 23 in
-END_CIRCUMFERENCE = model.param("end_circumference", 660.4, min=200, max=900, unit="mm")  # 26 in: the big front lobes
+END_CIRCUMFERENCE = model.param("end_circumference", 584.2, min=200, max=900, unit="mm")  # 23 in: the front rounds in (an oval from above)
 WAIST_AT = model.param("waist_at", 0.25, min=0.08, max=0.42)  # where the waist is, end (0) to back centre (0.5)
 ASPECT = model.param("aspect", 1.12, min=0.6, max=1.4)  # section height / width: the lobes stand taller than wide
 INNER_BULGE = model.param("inner_bulge", 0.35, min=0, max=0.8)  # how much fuller the side facing the baby is
@@ -53,7 +53,10 @@ BOTTOM = [(-0.40 + 0.05 * i, BOTTOM_ROUND * 0.16 * ((-0.40 + 0.05 * i) / 0.45) *
 SIDE = [(0.46, 0.03 + 0.15 * BOTTOM_ROUND), (0.50, 0.22 + 0.06 * BOTTOM_ROUND), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
 # The outer side (away from the baby) can be fuller: from SIDE's sloping triangle towards a round shoulder.
 OUTER_ROUND = model.param("outer_round", 0.8, min=0, max=1)  # 0: the sloping triangle; 1: round
-OUTER_BOW = model.param("outer_bow", 0.3, min=0, max=0.4)  # the arms' outer sides bow out by this much, easing to none round the back
+OUTER_BOW = model.param("outer_bow", 0.35, min=0, max=0.6)  # the outer side bows out by this much at mid-arm
+BOW_FRONT = model.param("bow_front", 0.25, min=0, max=1)  # ...this share of it at the front ends
+BOW_BACK = model.param("bow_back", 0.6, min=0, max=1)  # ...and this share of it round the back
+BOW_PEAK = model.param("bow_peak", 0.25, min=0.1, max=0.4)  # where it is fullest, end (0) to back centre (0.5)
 ROUND_SIDE = [SIDE[0], (0.53, 0.28 + 0.06 * BOTTOM_ROUND), (0.52, 0.55), (0.42, 0.80), (0.0, 1.0)]
 OUTER_SIDE = [(a + (c - a) * OUTER_ROUND, b + (d - b) * OUTER_ROUND) for (a, b), (c, d) in zip(SIDE, ROUND_SIDE)]
 
@@ -69,14 +72,15 @@ def bulge_at(s, squeeze=True):
 
 
 def bow_at(s):
-    """How far the outer side bows out at s: full along the arms to the front lobes (no neck before
-    the rounded ends), easing to none round the back, so the outline is one egg-shaped curve."""
+    """How far the outer side bows out at s: BOW_FRONT of OUTER_BOW at the front ends, all of it
+    at BOW_PEAK, BOW_BACK of it round the back, eased between, so the outline from above is an
+    oval: widest just behind the middle, narrowing to the front and round at the back."""
     s = min(s, 1 - s)
-    if s <= 0.2:
-        return OUTER_BOW
-    if s >= 0.45:
-        return 0.0
-    return OUTER_BOW * (1 + math.cos(math.pi * (s - 0.2) / 0.25)) / 2
+    if s <= BOW_PEAK:  # holds near the peak, falls away near the end: a convex, oval front
+        return OUTER_BOW * (BOW_FRONT + (1 - BOW_FRONT) * math.sin(math.pi / 2 * s / BOW_PEAK))
+    else:
+        a, b, t = 1.0, BOW_BACK, (s - BOW_PEAK) / (0.5 - BOW_PEAK)
+    return OUTER_BOW * (a + (b - a) * (1 - math.cos(math.pi * t)) / 2)
 
 
 def widen(u, v, bulge, bow):
