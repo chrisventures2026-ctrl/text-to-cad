@@ -51,6 +51,11 @@ HALF_STATIONS = 16  # one half, end to back centre; the other half is its mirror
 BOTTOM_ROUND = model.param("bottom_round", 0.7, min=0, max=1)  # 0: a flat bottom panel; 1: as round as the top
 BOTTOM = [(-0.40 + 0.05 * i, BOTTOM_ROUND * 0.16 * ((-0.40 + 0.05 * i) / 0.45) ** 2) for i in range(17)]
 SIDE = [(0.46, 0.03 + 0.15 * BOTTOM_ROUND), (0.50, 0.22 + 0.06 * BOTTOM_ROUND), (0.44, 0.50), (0.28, 0.80), (0.0, 1.0)]
+# The outer side (away from the baby) can be fuller: from SIDE's sloping triangle towards a round shoulder.
+OUTER_ROUND = model.param("outer_round", 0.8, min=0, max=1)  # 0: the sloping triangle; 1: round
+OUTER_BOW = model.param("outer_bow", 0.3, min=0, max=0.4)  # the arms' outer sides bow out by this much, easing to none round the back
+ROUND_SIDE = [SIDE[0], (0.53, 0.28 + 0.06 * BOTTOM_ROUND), (0.52, 0.55), (0.42, 0.80), (0.0, 1.0)]
+OUTER_SIDE = [(a + (c - a) * OUTER_ROUND, b + (d - b) * OUTER_ROUND) for (a, b), (c, d) in zip(SIDE, ROUND_SIDE)]
 
 
 def bulge_at(s, squeeze=True):
@@ -63,11 +68,26 @@ def bulge_at(s, squeeze=True):
     return INNER_BULGE + (BACK_INNER - INNER_BULGE) * (1 - math.cos(math.pi * t)) / 2
 
 
-def unit_section(aspect, bulge=0.0):
-    """+u faces into the U, towards the baby: that side is widened by `bulge`."""
+def bow_at(s):
+    """How far the outer side bows out at s: full along the arms to the front lobes (no neck before
+    the rounded ends), easing to none round the back, so the outline is one egg-shaped curve."""
+    s = min(s, 1 - s)
+    if s <= 0.2:
+        return OUTER_BOW
+    if s >= 0.45:
+        return 0.0
+    return OUTER_BOW * (1 + math.cos(math.pi * (s - 0.2) / 0.25)) / 2
+
+
+def widen(u, v, bulge, bow):
+    """+u faces into the U, towards the baby (widened by `bulge`); -u faces out (widened by `bow`)."""
+    return (u * (1 + bulge) if u > 0 else u * (1 + bow), v)
+
+
+def unit_section(aspect, bulge=0.0, bow=0.0):
     right = [(u, v * aspect) for u, v in SIDE]
-    left = [(-u, v) for u, v in reversed(right[:-1])]
-    points = [(u * (1 + bulge) if u > 0 else u, v) for u, v in BOTTOM + right + left]
+    left = [(-u, v * aspect) for u, v in reversed(OUTER_SIDE[:-1])]
+    points = [widen(u, v, bulge, bow) for u, v in BOTTOM + right + left]
     return bd.Spline(*points, periodic=True)
 
 
@@ -125,7 +145,7 @@ def section_frame(path, s, scale=1.0, push=0.0, squeeze=True):
     """The section's plane and its 2D outline at s: for a rounded end, shrunk about its centre and
     pushed past the end."""
     point, tangent, inward = frame(path, s)
-    outline = unit_section(ASPECT, bulge_at(s, squeeze)).scale(section_scale(circumference_at(s)))
+    outline = unit_section(ASPECT, bulge_at(s, squeeze), bow_at(s)).scale(section_scale(circumference_at(s)))
     face = bd.make_face(outline)
     centre = face.center()
     if scale != 1.0:
@@ -143,10 +163,11 @@ def velcro_section(path, s, scale=1.0, push=0.0, squeeze=True):
     """A thin outline hugging the section's bottom panel from below, VELCRO_THICKNESS deep: the
     panel's own points, lowered just clear of the cover and again by the thickness."""
     plane, _, centre = section_frame(path, s, scale, push, squeeze)
-    width, bulge = section_scale(circumference_at(s)), bulge_at(s, squeeze)
+    width, bulge, bow = section_scale(circumference_at(s)), bulge_at(s, squeeze), bow_at(s)
     panel = []
     for u, v in BOTTOM:
-        local = bd.Vector((u * (1 + bulge) if u > 0 else u) * width, v * width)
+        wu, wv = widen(u, v, bulge, bow)
+        local = bd.Vector(wu * width, wv * width)
         panel.append(centre + (local - centre) * scale)
     upper = [bd.Vector(q.X, q.Y - 0.3) for q in panel]
     lower = [bd.Vector(q.X, q.Y - 0.3 - VELCRO_THICKNESS) for q in panel]
